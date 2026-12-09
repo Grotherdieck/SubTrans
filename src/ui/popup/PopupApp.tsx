@@ -95,9 +95,19 @@ export function PopupApp() {
     try {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
       if (!tab?.id) return;
-      const state = (await chrome.tabs.sendMessage(tab.id, {
-        type: 'TOGGLE_PAGE_TRANSLATE',
-      })) as { active?: boolean };
+      let state: { active?: boolean } | undefined;
+      try {
+        state = (await chrome.tabs.sendMessage(tab.id, {
+          type: 'TOGGLE_PAGE_TRANSLATE',
+        })) as { active?: boolean };
+      } catch {
+        // Auto-inject content script into tabs that were already open before install/reload
+        await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] });
+        await new Promise((r) => setTimeout(r, 120));
+        state = (await chrome.tabs.sendMessage(tab.id, {
+          type: 'TOGGLE_PAGE_TRANSLATE',
+        })) as { active?: boolean };
+      }
       setPageActive(Boolean(state?.active));
     } catch {
       // ignore unsupported pages

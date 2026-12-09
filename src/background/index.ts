@@ -32,24 +32,34 @@ chrome.runtime.onInstalled.addListener(() => {
   });
 });
 
+async function sendToTabWithAutoInject(tabId: number, message: RuntimeMessage): Promise<void> {
+  try {
+    await chrome.tabs.sendMessage(tabId, message);
+  } catch {
+    try {
+      await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] });
+      await new Promise((r) => setTimeout(r, 120));
+      await chrome.tabs.sendMessage(tabId, message);
+    } catch {
+      // Unsupported page (e.g. chrome://)
+    }
+  }
+}
+
 async function sendToActiveTab(message: RuntimeMessage): Promise<void> {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!tab?.id) return;
-  try {
-    await chrome.tabs.sendMessage(tab.id, message);
-  } catch {
-    // Page might not have content script injected yet (e.g. chrome:// page)
-  }
+  await sendToTabWithAutoInject(tab.id, message);
 }
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   if (info.menuItemId === 'subtrans-translate-selection' && tab?.id) {
-    chrome.tabs.sendMessage(tab.id, {
+    await sendToTabWithAutoInject(tab.id, {
       type: 'TRANSLATE_SELECTION',
       text: info.selectionText,
-    }).catch(() => {});
+    });
   } else if (info.menuItemId === 'subtrans-toggle-page' && tab?.id) {
-    chrome.tabs.sendMessage(tab.id, { type: 'TOGGLE_PAGE_TRANSLATE' }).catch(() => {});
+    await sendToTabWithAutoInject(tab.id, { type: 'TOGGLE_PAGE_TRANSLATE' });
   } else if (info.menuItemId === 'subtrans-open-sidepanel' && tab?.windowId !== undefined) {
     chrome.sidePanel?.open?.({ windowId: tab.windowId }).catch(() => {});
   }

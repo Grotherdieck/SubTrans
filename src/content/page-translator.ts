@@ -73,7 +73,7 @@ export class PageTranslator {
     this.runToken += 1;
     const currentRun = this.runToken;
 
-    const blocks = extractTranslatableBlocks(document.body);
+    const blocks = extractTranslatableBlocks(document.body, settings.targetLanguage);
     this.totalCount = blocks.length;
     this.doneCount = 0;
     this.records.clear();
@@ -140,7 +140,7 @@ export class PageTranslator {
     settings: SubTransSettings,
     runToken: number,
   ): Promise<void> {
-    const batches = chunkBlocks(blocks, 10, 1800);
+    const batches = chunkBlocks(blocks, 12, 2200);
 
     for (const batch of batches) {
       if (!this.active || runToken !== this.runToken) return;

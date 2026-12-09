@@ -25,6 +25,8 @@ import type {
   TranslationRequest,
   WebProviderId,
 } from '../shared/types';
+import { streamClaudeDirect } from './claude-direct';
+import { streamGeminiDirect } from './gemini-direct';
 import { streamOpenAICompatible } from './openai-compat';
 
 export function buildFallbackChain(
@@ -136,11 +138,11 @@ export class ProviderManager {
       return reusable.id;
     }
 
-    // 3. Open a quiet background tab (active: false so user never loses focus)
+    // 3. Open a quiet, pinned background tab (active: false, pinned: true -> tiny icon, never pops a window or steals focus)
     const created = await chrome.tabs.create({
       url: meta.url,
       active: false,
-      pinned: false,
+      pinned: true,
     });
     if (!created.id) {
       throw new Error(`Unable to open background tab for ${meta.name}.`);
@@ -387,101 +389,147 @@ export class ProviderManager {
       );
     }
 
-    return this.queues[provider].enqueue(async () => {
-      if (signal.aborted) {
-        throw new DOMException('Aborted', 'AbortError');
-      }
-
-      const prevStatus = this.statuses.get(provider);
-      this.statuses.set(provider, {
-        id: provider,
-        state: 'busy',
-        accountLabel: prevStatus?.accountLabel,
-        lastCheckedAt: Date.now(),
-      });
-
-      const tabId = await this.ensureProviderTab(provider);
-
-      return new Promise<string>((resolve, reject) => {
-        const port = chrome.tabs.connect(tabId, {
-          name: `subtrans-bridge-${provider}`,
-        });
-        let finished = false;
-
-        const cleanup = () => {
-          signal.removeEventListener('abort', onAbort);
-          try {
-            port.disconnect();
-          } catch {
-            // ignore
-          }
-        };
-
-        const onAbort = () => {
-          if (finished) return;
-          finished = true;
-          try {
-            port.postMessage({ type: 'BRIDGE_ABORT', requestId });
-          } catch {
-            // ignore
-          }
-          cleanup();
-          reject(new DOMException('Aborted', 'AbortError'));
-        };
-
-        signal.addEventListener('abort', onAbort, { once: true });
-
-        port.onMessage.addListener((event: StreamEvent) => {
-          if (finished) return;
-          if (event.type === 'chunk') {
-            onChunk(event.fullText);
-          } else if (event.type === 'done') {
-            finished = true;
-            this.statuses.set(provider, {
-              id: provider,
-              state: 'connected',
-              accountLabel: prevStatus?.accountLabel,
-              lastCheckedAt: Date.now(),
-            });
-            cleanup();
-            resolve(event.fullText);
-          } else if (event.type === 'error') {
-            finished = true;
-            if (event.code === 'LOGIN_REQUIRED') {
+    // Zero-tab, zero-window direct web-session path for Claude & Gemini (falls back to bridge if needed)
+    if (provider === 'claude' || provider === 'gemini') {
+      return this.queues[provider].enqueue(async () => {
+        if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
+        try {
+          const directResult =
+            provider === 'claude'
+              ? await streamClaudeDirect(prompt, onChunk, signal)
+              : await streamGeminiDirect(prompt, onChunk, signal);
+          const prev = this.statuses.get(provider);
+          this.statuses.set(provider, {
+            id: provider,
+            state: 'connected',
+            accountLabel: prev?.accountLabel,
+            lastCheckedAt: Date.now(),
+          });
+          return directResult;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          if (!msg.startsWith('DIRECT_FALLBACK:')) {
+            if (msg.startsWith('LOGIN_REQUIRED')) {
               this.statuses.set(provider, {
                 id: provider,
                 state: 'login_required',
-                errorMessage: event.message,
-                lastCheckedAt: Date.now(),
-              });
-            } else {
-              this.statuses.set(provider, {
-                id: provider,
-                state: prevStatus?.state === 'connected' ? 'connected' : 'error',
-                accountLabel: prevStatus?.accountLabel,
-                errorMessage: event.message,
+                errorMessage: msg.replace(/^LOGIN_REQUIRED:\s*/, ''),
                 lastCheckedAt: Date.now(),
               });
             }
-            cleanup();
-            const err = new Error(`${event.code}: ${event.message}`);
-            reject(err);
+            throw err;
           }
-        });
+          // Fall through to tab bridge below if direct call was blocked
+          return this.runViaTabBridge(provider, requestId, prompt, onChunk, signal);
+        }
+      });
+    }
 
-        port.onDisconnect.addListener(() => {
-          if (!finished) {
-            finished = true;
-            cleanup();
-            reject(new Error('NETWORK: Provider tab closed or reloaded during translation.'));
+    return this.queues[provider].enqueue(() =>
+      this.runViaTabBridge(provider, requestId, prompt, onChunk, signal),
+    );
+  }
+
+  private async runViaTabBridge(
+    provider: WebProviderId,
+    requestId: string,
+    prompt: string,
+    onChunk: (fullText: string) => void,
+    signal: AbortSignal,
+  ): Promise<string> {
+    if (signal.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
+    }
+
+    const prevStatus = this.statuses.get(provider);
+    this.statuses.set(provider, {
+      id: provider,
+      state: 'busy',
+      accountLabel: prevStatus?.accountLabel,
+      lastCheckedAt: Date.now(),
+    });
+
+    const tabId = await this.ensureProviderTab(provider);
+
+    return new Promise<string>((resolve, reject) => {
+      const port = chrome.tabs.connect(tabId, {
+        name: `subtrans-bridge-${provider}`,
+      });
+      let finished = false;
+
+      const cleanup = () => {
+        signal.removeEventListener('abort', onAbort);
+        try {
+          port.disconnect();
+        } catch {
+          // ignore
+        }
+      };
+
+      const onAbort = () => {
+        if (finished) return;
+        finished = true;
+        try {
+          port.postMessage({ type: 'BRIDGE_ABORT', requestId });
+        } catch {
+          // ignore
+        }
+        cleanup();
+        reject(new DOMException('Aborted', 'AbortError'));
+      };
+
+      signal.addEventListener('abort', onAbort, { once: true });
+
+      port.onMessage.addListener((event: StreamEvent) => {
+        if (finished) return;
+        if (event.type === 'chunk') {
+          onChunk(event.fullText);
+        } else if (event.type === 'done') {
+          finished = true;
+          this.statuses.set(provider, {
+            id: provider,
+            state: 'connected',
+            accountLabel: prevStatus?.accountLabel,
+            lastCheckedAt: Date.now(),
+          });
+          cleanup();
+          resolve(event.fullText);
+        } else if (event.type === 'error') {
+          finished = true;
+          if (event.code === 'LOGIN_REQUIRED') {
+            this.statuses.set(provider, {
+              id: provider,
+              state: 'login_required',
+              errorMessage: event.message,
+              lastCheckedAt: Date.now(),
+            });
+          } else {
+            this.statuses.set(provider, {
+              id: provider,
+              state: prevStatus?.state === 'connected' ? 'connected' : 'error',
+              accountLabel: prevStatus?.accountLabel,
+              errorMessage: event.message,
+              lastCheckedAt: Date.now(),
+            });
           }
-        });
+          cleanup();
+          const err = new Error(`${event.code}: ${event.message}`);
+          reject(err);
+        }
+      });
 
-        port.postMessage({
-          type: 'BRIDGE_TRANSLATE',
-          requestId,
-          prompt,
-        });
+      port.onDisconnect.addListener(() => {
+        if (!finished) {
+          finished = true;
+          cleanup();
+          reject(new Error('NETWORK: Provider tab closed or reloaded during translation.'));
+        }
+      });
+
+      port.postMessage({
+        type: 'BRIDGE_TRANSLATE',
+        requestId,
+        prompt,
       });
     });
   }

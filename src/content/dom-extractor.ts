@@ -43,10 +43,12 @@ export function isTranslatableText(raw: string): boolean {
   const text = raw.trim().replace(/\s+/g, ' ');
   if (text.length < 4) return false;
 
-  // Skip pure URLs, emails, or single code filenames (e.g. package.json, tsconfig.json, .gitignore)
+  // Skip pure URLs, emails, relative timestamps, or single code filenames/identifiers
   if (
     /^(https?:\/\/\S+|mailto:\S+|[\w.+-]+@[\w-]+\.[\w.-]+)$/i.test(text) ||
-    /^\.?[a-zA-Z0-9_-]+\.[a-zA-Z0-9]{1,6}$/.test(text)
+    /^\.?[a-zA-Z0-9_-]+\.[a-zA-Z0-9]{1,6}$/.test(text) ||
+    /^\d+\s+(?:seconds?|minutes?|hours?|days?|weeks?|months?|years?)\s+ago$/i.test(text) ||
+    /^(?:yesterday|just now|now)$/i.test(text)
   ) {
     return false;
   }
@@ -67,6 +69,7 @@ function hasSkippedAncestor(el: Element): boolean {
     if (
       cur.classList.contains('notranslate') ||
       cur.classList.contains('subtrans-injected') ||
+      cur.classList.contains('react-directory-row') ||
       cur.id === 'subtrans-shadow-host'
     ) {
       return true;
@@ -109,9 +112,26 @@ function isElementVisible(el: HTMLElement): boolean {
 }
 
 /**
+ * Checks whether a block is already predominantly written in the target language
+ * (e.g. skip Chinese paragraphs when translating a mixed page into zh-CN).
+ */
+export function isAlreadyInTargetLanguage(text: string, targetLanguage: string): boolean {
+  const cleaned = text.replace(/\s+/g, '');
+  if (!cleaned) return false;
+  if (targetLanguage.startsWith('zh')) {
+    const cjk = cleaned.match(/[\u4e00-\u9fff]/g) ?? [];
+    return cjk.length / cleaned.length >= 0.35;
+  }
+  return false;
+}
+
+/**
  * Extracts clean, non-overlapping readable text blocks from a DOM root.
  */
-export function extractTranslatableBlocks(root: ParentNode = document.body): TranslatableBlock[] {
+export function extractTranslatableBlocks(
+  root: ParentNode = document.body,
+  targetLanguage?: string,
+): TranslatableBlock[] {
   if (!root) return [];
 
   const candidates = Array.from(root.querySelectorAll<HTMLElement>(CANDIDATE_SELECTOR));
@@ -144,6 +164,7 @@ export function extractTranslatableBlocks(root: ParentNode = document.body): Tra
 
     const text = (el.innerText || el.textContent || '').trim().replace(/\s+/g, ' ');
     if (!isTranslatableText(text)) continue;
+    if (targetLanguage && isAlreadyInTargetLanguage(text, targetLanguage)) continue;
 
     selectedSet.add(el);
     blocks.push({

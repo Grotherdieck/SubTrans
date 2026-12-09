@@ -38,11 +38,11 @@ export const WEB_PROVIDERS: Record<WebProviderId, ProviderMeta> = {
     id: 'chatgpt',
     name: 'ChatGPT',
     shortName: 'GPT',
-    url: 'https://chatgpt.com/?temporary-chat=true',
+    url: 'https://chatgpt.com/?temporary-chat=true&model=gpt-5-6-instant',
     loginUrl: 'https://chatgpt.com/',
     originPattern: 'https://chatgpt.com/*',
     accentColor: '#10A37F',
-    tagline: 'Temporary chat · Fast & versatile',
+    tagline: 'Instant temporary chat · Fast & private',
   },
   claude: {
     id: 'claude',

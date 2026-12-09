@@ -42,6 +42,19 @@ describe('dom-extractor', () => {
     ]);
   });
 
+  it('skips paragraphs already written in Chinese when targetLanguage is zh-CN', () => {
+    document.body.innerHTML = `
+      <main>
+        <p>Translate web pages with your own AI subscriptions.</p>
+        <p>用你自己的 AI 订阅账号进行优雅翻译。</p>
+      </main>
+    `;
+    const blocks = extractTranslatableBlocks(document.body, 'zh-CN');
+    expect(blocks.map((b) => b.text)).toEqual([
+      'Translate web pages with your own AI subscriptions.',
+    ]);
+  });
+
   it('chunks blocks respecting maxItems and maxChars', () => {
     const items = [
       { text: 'a'.repeat(500) },

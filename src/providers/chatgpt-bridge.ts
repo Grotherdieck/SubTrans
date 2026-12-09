@@ -127,7 +127,7 @@ async function translateWithChatGPT(
 
   const prevCount = getAssistantMessages().length;
   setEditorText(editor, prompt);
-  await sleep(180, signal);
+  await sleep(90, signal);
 
   const sendBtn = await waitForElement<HTMLButtonElement>(
     [
@@ -188,10 +188,10 @@ async function translateWithChatGPT(
       const stableMs = stableSince > 0 ? Date.now() - stableSince : 0;
 
       // Fast completion when copy action bar appears or stop button disappears
-      const doneByActions = hasActions && !generating && stableMs >= 450;
-      const doneNormally = !generating && stableMs >= 1100;
+      const doneByActions = hasActions && !generating && stableMs >= 200;
+      const doneNormally = !generating && stableMs >= 550;
       // Safety net if stop-button selector ever changes after answer has clearly finished
-      const doneByLongStability = stableMs >= 4500;
+      const doneByLongStability = stableMs >= 3800;
 
       if (doneByActions || doneNormally || doneByLongStability) {
         if (looksLikeRateLimit(lastText)) {
@@ -207,7 +207,7 @@ async function translateWithChatGPT(
       }
     }
 
-    await sleep(180, signal);
+    await sleep(100, signal);
   }
 
   if (lastText) return lastText;
