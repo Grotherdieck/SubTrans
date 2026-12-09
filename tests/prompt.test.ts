@@ -30,7 +30,7 @@ describe('prompt helpers', () => {
     expect(prompt).toContain('Research paper abstract');
   });
 
-  it('builds and parses structured XML batch translation output', () => {
+  it('builds and parses Markdown-safe [[N]] batch translation output', () => {
     const items = [
       { id: 'blk-0', text: 'First paragraph.' },
       { id: 'blk-1', text: 'Second paragraph.' },
@@ -40,13 +40,19 @@ describe('prompt helpers', () => {
       targetLanguage: 'zh-CN',
       style: 'natural',
     });
-    expect(prompt).toContain('<s id="0">First paragraph.</s>');
-    expect(prompt).toContain('<s id="1">Second paragraph.</s>');
+    expect(prompt).toContain('[[0]] First paragraph.');
+    expect(prompt).toContain('[[1]] Second paragraph.');
 
-    const raw = '```xml\n<t id="0">第一段。</t>\n<t id="1">第二段。</t>\n```';
+    const raw = '[[0]] 第一段。\n[[1]] 第二段。';
     const parsed = parseBatchTranslationOutput(raw, items);
     expect(parsed.get('blk-0')).toBe('第一段。');
     expect(parsed.get('blk-1')).toBe('第二段。');
+
+    // Legacy XML fallback still works
+    const legacy = '```xml\n<t id="0">第一段。</t>\n<t id="1">第二段。</t>\n```';
+    const parsedLegacy = parseBatchTranslationOutput(legacy, items);
+    expect(parsedLegacy.get('blk-0')).toBe('第一段。');
+    expect(parsedLegacy.get('blk-1')).toBe('第二段。');
   });
 
   it('falls back to line-by-line parsing when AI omits XML tags', () => {

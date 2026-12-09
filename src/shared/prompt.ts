@@ -67,7 +67,7 @@ export function buildSingleTranslationPrompt(params: {
 
 /**
  * Build a structured batch prompt for immersive webpage translation.
- * Uses numbered XML tags <t id="0">...</t> which LLMs preserve with very high fidelity.
+ * Uses Markdown-safe [[0]] markers (never stripped by ChatGPT/Claude/Gemini HTML sanitizers).
  */
 export function buildBatchTranslationPrompt(params: {
   items: { id: string; text: string }[];
@@ -78,16 +78,16 @@ export function buildBatchTranslationPrompt(params: {
   const styleRule = STYLE_INSTRUCTIONS[params.style];
 
   const blocks = params.items
-    .map((item, idx) => `<s id="${idx}">${item.text.trim()}</s>`)
+    .map((item, idx) => `[[${idx}]] ${item.text.trim().replace(/\s+/g, ' ')}`)
     .join('\n');
 
   return [
-    `You are a professional web page translator. Translate each <s id="N">...</s> block into ${lang.promptName}.`,
+    `Translate each numbered line below into ${lang.promptName}.`,
     `Style: ${styleRule}`,
     `Rules:`,
-    `- Return ONLY the translated blocks using exact matching tags: <t id="N">translated text</t>.`,
-    `- Keep the exact same number of blocks and IDs. Do NOT merge, skip, or add commentary.`,
-    `- Preserve technical terms, code identifiers, and brand names naturally.`,
+    `- Keep the exact [[N]] prefix at the start of each translated line.`,
+    `- Output ONLY the translated lines. No intro, no notes, no extra blank lines.`,
+    `- Preserve code identifiers, URLs, and product names.`,
     ``,
     blocks,
   ].join('\n');
@@ -95,7 +95,7 @@ export function buildBatchTranslationPrompt(params: {
 
 /**
  * Parse batch translation output back into a map of item.id -> translatedText.
- * Gracefully handles markdown wrappers or line-by-line fallback if an AI omits tags.
+ * Supports [[N]] markers (primary), legacy <t id="N"> tags, and line-by-line fallback.
  */
 export function parseBatchTranslationOutput(
   rawOutput: string,
@@ -104,9 +104,23 @@ export function parseBatchTranslationOutput(
   const result = new Map<string, string>();
   const cleaned = stripModelBoilerplate(rawOutput);
 
-  // Primary strategy: match <t id="N">...</t> (or <s id="N">...</s> if model echoed s)
-  const tagRegex = /<[ts]\s+id=["']?(\d+)["']?\s*>([\s\S]*?)<\/[ts]>/gi;
+  // Primary strategy: match [[N]] ... up to next [[M]] or end of string
+  const markerRegex = /\[\[(\d+)\]\]\s*([\s\S]*?)(?=(?:\n\s*\[\[\d+\]\]|\[\[\d+\]\]|$))/g;
   let match: RegExpExecArray | null;
+  while ((match = markerRegex.exec(cleaned)) !== null) {
+    const idx = Number(match[1]);
+    const content = match[2].replace(/\[\[\/\d+\]\]/g, '').trim();
+    if (!Number.isNaN(idx) && idx >= 0 && idx < items.length && content) {
+      result.set(items[idx].id, content);
+    }
+  }
+
+  if (result.size > 0) {
+    return result;
+  }
+
+  // Fallback 1: XML <t id="N">...</t> or <s id="N">...</s>
+  const tagRegex = /<[ts]\s+id=["']?(\d+)["']?\s*>([\s\S]*?)<\/[ts]>/gi;
   while ((match = tagRegex.exec(cleaned)) !== null) {
     const idx = Number(match[1]);
     const content = match[2].trim();
@@ -119,16 +133,16 @@ export function parseBatchTranslationOutput(
     return result;
   }
 
-  // Fallback strategy: if only 1 item, return the entire cleaned output
+  // Fallback 2: single item
   if (items.length === 1 && cleaned) {
     result.set(items[0].id, cleaned);
     return result;
   }
 
-  // Secondary fallback: split by non-empty lines if line count matches item count
+  // Fallback 3: split by non-empty lines if line count matches item count
   const lines = cleaned
     .split(/\n+/)
-    .map((l) => l.replace(/^\d+[\.\)]\s*/, '').trim())
+    .map((l) => l.replace(/^(?:\[\d+\]|\d+[\.\)])\s*/, '').trim())
     .filter(Boolean);
 
   if (lines.length === items.length) {

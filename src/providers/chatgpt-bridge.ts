@@ -43,7 +43,8 @@ function getAssistantMessages(): HTMLElement[] {
 
 function extractMessageText(el: HTMLElement): string {
   const markdown = el.querySelector<HTMLElement>('.markdown, .prose');
-  return (markdown ?? el).innerText.trim();
+  const target = markdown ?? el;
+  return (target.innerText || target.textContent || '').trim();
 }
 
 function isGenerating(): boolean {

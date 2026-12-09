@@ -285,7 +285,7 @@ export class PageTranslator {
     const statusText = this.lastError
       ? `⚠ ${this.lastError.slice(0, 42)}`
       : this.doneCount < this.totalCount
-        ? `SubTrans · ${this.doneCount}/${this.totalCount}`
+        ? `SubTrans · Translating ${this.doneCount}/${this.totalCount}…`
         : `SubTrans · ${this.doneCount} ✓`;
 
     this.pillEl.innerHTML = '';
