@@ -43,8 +43,11 @@ export function isTranslatableText(raw: string): boolean {
   const text = raw.trim().replace(/\s+/g, ' ');
   if (text.length < 4) return false;
 
-  // Skip pure URLs or emails
-  if (/^(https?:\/\/\S+|mailto:\S+|[\w.+-]+@[\w-]+\.[\w.-]+)$/i.test(text)) {
+  // Skip pure URLs, emails, or single code filenames (e.g. package.json, tsconfig.json, .gitignore)
+  if (
+    /^(https?:\/\/\S+|mailto:\S+|[\w.+-]+@[\w-]+\.[\w.-]+)$/i.test(text) ||
+    /^\.?[a-zA-Z0-9_-]+\.[a-zA-Z0-9]{1,6}$/.test(text)
+  ) {
     return false;
   }
 

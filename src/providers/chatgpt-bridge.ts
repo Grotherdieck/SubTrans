@@ -36,21 +36,57 @@ async function checkChatGPTAuth(): Promise<BridgeAuthResult> {
 }
 
 function getAssistantMessages(): HTMLElement[] {
-  const byRole = Array.from(
-    document.querySelectorAll<HTMLElement>('[data-message-author-role="assistant"]'),
-  );
-  if (byRole.length > 0) return byRole;
-
-  // Fallback for newer ChatGPT DOM structures
-  return Array.from(
-    document.querySelectorAll<HTMLElement>('article[data-testid^="conversation-turn-"] .markdown'),
-  );
+  const selectors = [
+    '[data-message-author-role="assistant"]',
+    '[data-turn="assistant"]',
+    '[data-testid^="conversation-turn-"] .markdown',
+    'main .markdown',
+    'main .prose',
+  ];
+  for (const sel of selectors) {
+    const found = Array.from(document.querySelectorAll<HTMLElement>(sel));
+    if (found.length > 0) return found;
+  }
+  return [];
 }
 
 function extractMessageText(el: HTMLElement): string {
   const markdown = el.querySelector<HTMLElement>('.markdown, .prose');
   const target = markdown ?? el;
   return (target.innerText || target.textContent || '').trim();
+}
+
+/**
+ * Selector-proof fallback: extracts the assistant reply rendered in <main>
+ * immediately after the tail of our submitted prompt.
+ */
+function extractReplyAfterPrompt(prompt: string): string {
+  const main = document.querySelector<HTMLElement>('main') ?? document.body;
+  const full = (main.innerText || main.textContent || '').trim();
+  if (!full) return '';
+
+  const promptLines = prompt
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const anchor = promptLines[promptLines.length - 1];
+  if (!anchor) return '';
+
+  const idx = full.lastIndexOf(anchor);
+  if (idx === -1) return '';
+
+  let after = full.slice(idx + anchor.length).trim();
+  if (!after) return '';
+
+  // Strip common ChatGPT composer/footer UI lines at the bottom of <main>
+  const noisePatterns = [
+    /\n*(?:ChatGPT can make mistakes|ChatGPT 可能会犯错|Ask anything|Message ChatGPT|有问题，尽管问|Temporary Chat|临时聊天|Search|Reason|Attach)[\s\S]*$/i,
+    /^(?:Copy|Edit|复制|编辑|Thought for[^\n]*|已思考[^\n]*)\s*\n+/i,
+  ];
+  for (const re of noisePatterns) {
+    after = after.replace(re, '').trim();
+  }
+  return after;
 }
 
 function isVisibleButton(el: Element | null): boolean {
@@ -122,7 +158,6 @@ async function translateWithChatGPT(
 
   // Wait for the new assistant turn to appear and finish streaming
   const deadline = Date.now() + 90_000;
-  let targetNode: HTMLElement | null = null;
   let lastText = '';
   let stableSince = 0;
 
@@ -132,10 +167,17 @@ async function translateWithChatGPT(
     }
 
     const messages = getAssistantMessages();
+    let currentText = '';
     if (messages.length > prevCount) {
-      targetNode = messages[messages.length - 1];
-      const currentText = extractMessageText(targetNode);
-      if (currentText && currentText !== lastText) {
+      currentText = extractMessageText(messages[messages.length - 1]);
+    }
+    // Selector-proof fallback if ChatGPT changed its turn/markdown DOM attributes
+    if (!currentText) {
+      currentText = extractReplyAfterPrompt(prompt);
+    }
+
+    if (currentText) {
+      if (currentText !== lastText) {
         lastText = currentText;
         stableSince = Date.now();
         onChunk(currentText);
@@ -143,8 +185,8 @@ async function translateWithChatGPT(
 
       const generating = isGenerating();
       const stableMs = stableSince > 0 ? Date.now() - stableSince : 0;
-      const doneNormally = !generating && Boolean(lastText) && stableMs >= 800;
-      const doneByStability = Boolean(lastText) && stableMs >= 2600;
+      const doneNormally = !generating && stableMs >= 800;
+      const doneByStability = stableMs >= 2400;
 
       if (doneNormally || doneByStability) {
         if (looksLikeRateLimit(lastText)) {
@@ -160,7 +202,7 @@ async function translateWithChatGPT(
       }
     }
 
-    await sleep(160, signal);
+    await sleep(180, signal);
   }
 
   if (lastText) return lastText;
