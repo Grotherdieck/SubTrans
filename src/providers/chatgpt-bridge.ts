@@ -80,7 +80,7 @@ function extractReplyAfterPrompt(prompt: string): string {
 
   // Strip common ChatGPT composer/footer UI lines at the bottom of <main>
   const noisePatterns = [
-    /\n*(?:ChatGPT can make mistakes|ChatGPT 可能会犯错|Ask anything|Message ChatGPT|有问题，尽管问|Temporary Chat|临时聊天|Search|Reason|Attach)[\s\S]*$/i,
+    /\n+(?:ChatGPT can make mistakes|ChatGPT 可能会犯错|Ask anything|Message ChatGPT|有问题，尽管问|Temporary Chat|临时聊天)[\s\S]*$/i,
     /^(?:Copy|Edit|复制|编辑|Thought for[^\n]*|已思考[^\n]*)\s*\n+/i,
   ];
   for (const re of noisePatterns) {
