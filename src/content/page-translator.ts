@@ -29,6 +29,7 @@ export class PageTranslator {
   private runToken = 0;
   private totalCount = 0;
   private doneCount = 0;
+  private inFlightBatches = 0;
   private lastError: string | undefined;
   private styleInjected = false;
 
@@ -151,6 +152,9 @@ export class PageTranslator {
     for (const batch of batches) {
       if (!this.active || runToken !== this.runToken) return;
 
+      this.inFlightBatches += 1;
+      this.renderPill();
+
       // Show subtle loading placeholder for bilingual mode
       for (const blk of batch) {
         const rec = this.records.get(blk.id);
@@ -186,6 +190,8 @@ export class PageTranslator {
           provider: settings.activeProvider,
           error: err instanceof Error ? err.message : 'Extension context reloaded',
         };
+      } finally {
+        this.inFlightBatches = Math.max(0, this.inFlightBatches - 1);
       }
 
       if (!this.active || runToken !== this.runToken) return;
@@ -280,6 +286,7 @@ export class PageTranslator {
     this.pendingIds.clear();
     this.totalCount = 0;
     this.doneCount = 0;
+    this.inFlightBatches = 0;
     this.pillEl?.remove();
     this.pillEl = null;
   }
@@ -299,9 +306,11 @@ export class PageTranslator {
 
     const statusText = this.lastError
       ? `⚠ ${this.lastError.slice(0, 42)}`
-      : this.doneCount < this.totalCount
+      : this.inFlightBatches > 0
         ? `SubTrans · Translating ${this.doneCount}/${this.totalCount}…`
-        : `SubTrans · ${this.doneCount} ✓`;
+        : this.doneCount < this.totalCount
+          ? `SubTrans · ${this.doneCount}/${this.totalCount} ✓`
+          : `SubTrans · ${this.doneCount} ✓`;
 
     this.pillEl.innerHTML = '';
 
