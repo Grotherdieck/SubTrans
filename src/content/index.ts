@@ -4,10 +4,22 @@ import { SelectionPopover } from './selection-popover';
 import { SHADOW_POPOVER_CSS } from './styles';
 
 function initSubTransContent(): void {
-  if (document.getElementById('subtrans-shadow-host')) return;
+  const existing = document.getElementById('subtrans-shadow-host');
+  const runtimeToken = `${chrome.runtime.id}-${Date.now()}`;
+  if (existing) {
+    // If a live instance from the same extension session already exists, skip duplicate mount
+    if (existing.dataset.subtransInstance === 'active' && (window as unknown as Record<string, unknown>).__subtransActiveRuntime === chrome.runtime.id) {
+      return;
+    }
+    // Otherwise clean up the orphaned Shadow DOM host left by an older reloaded extension version
+    existing.remove();
+  }
+  (window as unknown as Record<string, unknown>).__subtransActiveRuntime = chrome.runtime.id;
 
   const host = document.createElement('div');
   host.id = 'subtrans-shadow-host';
+  host.dataset.subtransInstance = 'active';
+  host.dataset.subtransToken = runtimeToken;
   host.style.position = 'fixed';
   host.style.zIndex = '2147483647';
   host.style.top = '0';

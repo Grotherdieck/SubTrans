@@ -1,5 +1,10 @@
 import { WEB_PROVIDERS, WEB_PROVIDER_LIST } from '../shared/constants';
-import { sendRuntimeMessage, streamTranslation, type StreamHandle } from '../shared/messaging';
+import {
+  isExtensionContextValid,
+  sendRuntimeMessage,
+  streamTranslation,
+  type StreamHandle,
+} from '../shared/messaging';
 import type { ProviderId, SubTransSettings, WebProviderId } from '../shared/types';
 
 export class SelectionPopover {
@@ -10,61 +15,97 @@ export class SelectionPopover {
   private selectedText = '';
   private lastPosition = { x: 120, y: 120 };
   private settings: SubTransSettings | null = null;
+  private disposed = false;
 
   constructor(shadowRoot: ShadowRoot) {
     this.shadowRoot = shadowRoot;
     this.bindEvents();
   }
 
-  private async loadSettings(): Promise<SubTransSettings> {
-    this.settings = await sendRuntimeMessage<SubTransSettings>({ type: 'GET_SETTINGS' });
-    return this.settings;
+  private async loadSettings(): Promise<SubTransSettings | null> {
+    if (!isExtensionContextValid()) {
+      this.dispose();
+      return null;
+    }
+    try {
+      this.settings = await sendRuntimeMessage<SubTransSettings>({ type: 'GET_SETTINGS' });
+      return this.settings;
+    } catch {
+      if (!isExtensionContextValid()) {
+        this.dispose();
+      }
+      return null;
+    }
   }
 
-  private bindEvents(): void {
-    document.addEventListener('mouseup', (e) => {
-      // Ignore clicks inside our own Shadow DOM
-      const path = e.composedPath();
-      if (path.some((node) => node instanceof HTMLElement && node.id === 'subtrans-shadow-host')) {
+  private readonly onMouseUp = (e: MouseEvent) => {
+    if (this.disposed) return;
+    if (!isExtensionContextValid()) {
+      this.dispose();
+      return;
+    }
+    const path = e.composedPath();
+    if (path.some((node) => node instanceof HTMLElement && node.id === 'subtrans-shadow-host')) {
+      return;
+    }
+
+    window.setTimeout(async () => {
+      if (this.disposed || !isExtensionContextValid()) {
+        this.dispose();
         return;
       }
-
-      window.setTimeout(async () => {
-        const sel = window.getSelection();
-        const text = sel?.toString().trim() ?? '';
-        if (!text || text.length < 2) {
-          this.hideTrigger();
-          return;
-        }
-
-        const settings = await this.loadSettings();
-        if (!settings.enableSelectionTrigger) return;
-
-        const range = sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
-        const rect = range?.getBoundingClientRect();
-        const x = rect ? Math.min(window.innerWidth - 110, Math.max(12, rect.right + 6)) : e.clientX;
-        const y = rect ? Math.min(window.innerHeight - 44, Math.max(12, rect.bottom + 8)) : e.clientY + 12;
-
-        this.selectedText = text;
-        this.lastPosition = { x, y };
-        this.showTrigger(x, y);
-      }, 20);
-    });
-
-    document.addEventListener('mousedown', (e) => {
-      const path = e.composedPath();
-      if (path.some((node) => node instanceof HTMLElement && node.id === 'subtrans-shadow-host')) {
-        return;
-      }
-      this.hideTrigger();
-    });
-
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') {
-        this.closeCard();
+      const sel = window.getSelection();
+      const text = sel?.toString().trim() ?? '';
+      if (!text || text.length < 2) {
         this.hideTrigger();
+        return;
       }
-    });
+
+      const settings = await this.loadSettings();
+      if (!settings || !settings.enableSelectionTrigger) return;
+
+      const range = sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
+      const rect = range?.getBoundingClientRect();
+      const x = rect ? Math.min(window.innerWidth - 110, Math.max(12, rect.right + 6)) : e.clientX;
+      const y = rect ? Math.min(window.innerHeight - 44, Math.max(12, rect.bottom + 8)) : e.clientY + 12;
+
+      this.selectedText = text;
+      this.lastPosition = { x, y };
+      this.showTrigger(x, y);
+    }, 20);
+  };
+
+  private readonly onMouseDown = (e: MouseEvent) => {
+    if (this.disposed) return;
+    const path = e.composedPath();
+    if (path.some((node) => node instanceof HTMLElement && node.id === 'subtrans-shadow-host')) {
+      return;
+    }
+    this.hideTrigger();
+  };
+
+  private readonly onKeyDown = (e: KeyboardEvent) => {
+    if (this.disposed) return;
+    if (e.key === 'Escape') {
+      this.closeCard();
+      this.hideTrigger();
+    }
+  };
+
+  private bindEvents(): void {
+    document.addEventListener('mouseup', this.onMouseUp);
+    document.addEventListener('mousedown', this.onMouseDown);
+    document.addEventListener('keydown', this.onKeyDown);
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.hideTrigger();
+    this.closeCard();
+    document.removeEventListener('mouseup', this.onMouseUp);
+    document.removeEventListener('mousedown', this.onMouseDown);
+    document.removeEventListener('keydown', this.onKeyDown);
   }
 
   private showTrigger(x: number, y: number): void {
@@ -113,6 +154,7 @@ export class SelectionPopover {
     overrideProvider?: ProviderId,
   ): Promise<void> {
     const settings = await this.loadSettings();
+    if (!settings) return;
     const activeProvider = overrideProvider ?? settings.activeProvider;
     this.closeCard();
 

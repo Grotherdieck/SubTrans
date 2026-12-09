@@ -66,7 +66,13 @@ export class PageTranslator {
 
   async start(): Promise<void> {
     this.ensurePageStyle();
-    const settings = await sendRuntimeMessage<SubTransSettings>({ type: 'GET_SETTINGS' });
+    let settings: SubTransSettings;
+    try {
+      settings = await sendRuntimeMessage<SubTransSettings>({ type: 'GET_SETTINGS' });
+    } catch {
+      this.active = false;
+      return;
+    }
     this.mode = settings.pageDisplayMode;
     this.active = true;
     this.lastError = undefined;
@@ -158,20 +164,29 @@ export class PageTranslator {
         }
       }
 
-      const res = await sendRuntimeMessage<{
+      let res: {
         translations: Record<string, string>;
         provider: string;
         error?: string;
         code?: string;
-      }>({
-        type: 'TRANSLATE_BATCH',
-        payload: {
-          requestId: `batch-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          items: batch.map((b) => ({ id: b.id, text: b.text })),
-          targetLanguage: settings.targetLanguage,
-          style: settings.style,
-        },
-      });
+      };
+      try {
+        res = await sendRuntimeMessage({
+          type: 'TRANSLATE_BATCH',
+          payload: {
+            requestId: `batch-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            items: batch.map((b) => ({ id: b.id, text: b.text })),
+            targetLanguage: settings.targetLanguage,
+            style: settings.style,
+          },
+        });
+      } catch (err) {
+        res = {
+          translations: {},
+          provider: settings.activeProvider,
+          error: err instanceof Error ? err.message : 'Extension context reloaded',
+        };
+      }
 
       if (!this.active || runToken !== this.runToken) return;
 
