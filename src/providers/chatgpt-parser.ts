@@ -40,7 +40,9 @@ export function cleanChatGPTText(raw: string): string {
 }
 
 /**
- * Extracts text rendered after our prompt's last non-empty line, then cleans UI noise & thinking lines.
+ * Extracts text rendered after our latest submitted prompt, then cleans UI noise & thinking lines.
+ * Anchors on lastIndexOf(firstLine) + indexOf(lastLine, start) so an identical translated line
+ * (e.g. "[[11]] CSS 4.6%" -> "[[11]] CSS 4.6%") can NEVER hijack the anchor!
  */
 export function extractReplyAfterPromptFromText(fullMainText: string, prompt: string): string {
   const full = fullMainText.trim();
@@ -50,12 +52,21 @@ export function extractReplyAfterPromptFromText(fullMainText: string, prompt: st
     .split('\n')
     .map((l) => l.trim())
     .filter((l) => l.length > 0 && !/^(?:---|"""|<\/?source>)$/.test(l));
-  const anchor = promptLines[promptLines.length - 1];
-  if (!anchor) return '';
+  if (promptLines.length === 0) return '';
 
-  const idx = full.lastIndexOf(anchor);
-  if (idx === -1) return '';
+  const firstLine = promptLines[0];
+  const lastLine = promptLines[promptLines.length - 1];
 
-  const after = full.slice(idx + anchor.length);
+  const startIdx = full.lastIndexOf(firstLine);
+  let endIdx = -1;
+  if (startIdx !== -1) {
+    endIdx = full.indexOf(lastLine, startIdx);
+  }
+  if (endIdx === -1) {
+    endIdx = full.lastIndexOf(lastLine);
+  }
+  if (endIdx === -1) return '';
+
+  const after = full.slice(endIdx + lastLine.length);
   return cleanChatGPTText(after);
 }

@@ -60,4 +60,30 @@ ChatGPT 可能会出错。请核查重要信息。
       '[[0]] Search 仓库搜索\n[[1]] Reason 认真推理',
     );
   });
+
+  it('does NOT clip reply when the last translated line is identical to the source line (e.g. CSS 4.6%)', () => {
+    const prompt = [
+      'Translate each numbered line below into Simplified Chinese.',
+      '[[0]] About',
+      '[[1]] CSS 4.6%',
+    ].join('\n');
+
+    const fullMain = `
+你说：
+Translate each numbered line below into Simplified Chinese.
+[[0]] About
+[[1]] CSS 4.6%
+ChatGPT 说：
+
+[[0]] 关于
+[[1]] CSS 4.6%
+
+ChatGPT 可能会出错。请核查重要信息。
+最新一条回复
+    `;
+
+    expect(extractReplyAfterPromptFromText(fullMain, prompt)).toBe(
+      '[[0]] 关于\n[[1]] CSS 4.6%',
+    );
+  });
 });

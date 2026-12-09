@@ -38,6 +38,8 @@ async function checkChatGPTAuth(): Promise<BridgeAuthResult> {
 
 function getAssistantMessages(): HTMLElement[] {
   const selectors = [
+    '[data-dil-response]',
+    '[data-markdown-copy="contents"]',
     '[data-message-author-role="assistant"]',
     '[data-turn="assistant"]',
     '[data-testid^="conversation-turn-"] .markdown',
@@ -76,22 +78,73 @@ function isGenerating(): boolean {
   const stopSelectors = [
     'button[data-testid="stop-button"]',
     'button[aria-label="Stop streaming"]',
+    'button[aria-label="Stop generating"]',
     'button[aria-label="停止流式传输"]',
     'button[aria-label="停止生成"]',
+    'button[aria-label="停止"]',
   ];
   return stopSelectors.some((sel) => isVisibleElement(document.querySelector(sel)));
 }
 
-function turnHasCompletionActions(turnEl: HTMLElement | null): boolean {
-  if (!turnEl) return false;
-  const container =
-    turnEl.closest<HTMLElement>('article, [data-testid^="conversation-turn-"]') ??
-    turnEl.parentElement ??
-    turnEl;
-  const copyBtn = container.querySelector(
-    'button[data-testid="copy-turn-action-button"], button[aria-label="Copy"], button[aria-label="复制"]',
-  );
-  return isVisibleElement(copyBtn);
+function getCompletionCopyCount(): number {
+  return document.querySelectorAll(
+    'main button[data-testid="copy-turn-action-button"], main button[aria-label="Copy"], main button[aria-label="复制"]',
+  ).length;
+}
+
+let instantEnsured = false;
+
+/**
+ * Switches ChatGPT's 2026 Thinking-Effort slider to level 0 ("即时" / Instant) once per tab session
+ * so translations respond in ~1-2s without wasting time on reasoning.
+ */
+async function ensureInstantMode(signal: AbortSignal): Promise<void> {
+  if (instantEnsured) return;
+  try {
+    const switcher =
+      document.querySelector<HTMLButtonElement>('button[aria-label="选择 ChatGPT 模型"]') ??
+      Array.from(document.querySelectorAll<HTMLButtonElement>('main button')).find((b) => {
+        const aria = (b.getAttribute('aria-label') || '').toLowerCase();
+        return aria.includes('model') || aria.includes('模型');
+      });
+
+    if (!switcher) return;
+    const label = (switcher.innerText || '').trim();
+    if (/(?:即时|instant|fast|off)/i.test(label)) {
+      instantEnsured = true;
+      return;
+    }
+
+    switcher.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+    switcher.click();
+    await sleep(260, signal);
+
+    const ctrlId = switcher.getAttribute('aria-controls');
+    const menu = (ctrlId ? document.getElementById(ctrlId) : null) ?? document.querySelector('[role="menu"]');
+    const slider = menu?.querySelector<HTMLElement>('[role="slider"]');
+    if (slider) {
+      slider.focus();
+      for (let i = 0; i < 5; i++) {
+        if (slider.getAttribute('aria-valuenow') === '0') break;
+        slider.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'ArrowLeft',
+            code: 'ArrowLeft',
+            keyCode: 37,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+        await sleep(60, signal);
+      }
+      instantEnsured = true;
+    }
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await sleep(120, signal);
+  } catch {
+    // Non-fatal: continue with current model if UI structure differs
+  }
 }
 
 function extractReplyAfterPrompt(prompt: string): string {
@@ -114,8 +167,10 @@ async function translateWithChatGPT(
     [
       '#prompt-textarea',
       'div[contenteditable="true"][id="prompt-textarea"]',
-      'textarea[data-id="root"]',
       'div[contenteditable="true"].ProseMirror',
+      'main div[contenteditable="true"][role="textbox"]',
+      'main div[contenteditable="true"]',
+      'textarea[data-id="root"]',
     ],
     15000,
     signal,
@@ -125,7 +180,11 @@ async function translateWithChatGPT(
     throw new Error('ChatGPT input box not found. Try refreshing the ChatGPT tab.');
   }
 
+  // Ensure Instant (level 0 thinking) mode for fast translation
+  await ensureInstantMode(signal);
+
   const prevCount = getAssistantMessages().length;
+  const prevCopyCount = getCompletionCopyCount();
   setEditorText(editor, prompt);
   await sleep(90, signal);
 
@@ -184,14 +243,13 @@ async function translateWithChatGPT(
       }
 
       const generating = isGenerating();
-      const hasActions = turnHasCompletionActions(latestNode);
+      const hasNewCopyAction = getCompletionCopyCount() > prevCopyCount;
       const stableMs = stableSince > 0 ? Date.now() - stableSince : 0;
 
-      // Fast completion when copy action bar appears or stop button disappears
-      const doneByActions = hasActions && !generating && stableMs >= 200;
-      const doneNormally = !generating && stableMs >= 550;
-      // Safety net if stop-button selector ever changes after answer has clearly finished
-      const doneByLongStability = stableMs >= 3800;
+      // Fast completion as soon as the new turn's Copy button appears or stop button disappears
+      const doneByActions = hasNewCopyAction && !generating && stableMs >= 120;
+      const doneNormally = !generating && stableMs >= 450;
+      const doneByLongStability = stableMs >= 3200;
 
       if (doneByActions || doneNormally || doneByLongStability) {
         if (looksLikeRateLimit(lastText)) {

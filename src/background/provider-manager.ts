@@ -133,9 +133,15 @@ export class ProviderManager {
       }
     }
 
-    // 2. Reuse any already-open tab on that AI origin
+    // 2. Reuse an existing SubTrans worker tab (for ChatGPT, only reuse temporary-chat tabs so we never hijack user's own Thinking chats)
     const matchingTabs = await chrome.tabs.query({ url: meta.originPattern });
-    const reusable = matchingTabs.find((t) => t.id !== undefined);
+    const reusable = matchingTabs.find((t) => {
+      if (t.id === undefined) return false;
+      if (provider === 'chatgpt') {
+        return Boolean(t.url?.includes('temporary-chat=true'));
+      }
+      return true;
+    });
     if (reusable?.id !== undefined) {
       this.managedTabIds.set(provider, reusable.id);
       if (reusable.discarded) {
