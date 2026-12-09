@@ -88,6 +88,7 @@ export class PageTranslator {
 
     if (blocks.length === 0) {
       this.active = false;
+      this.showEmptyNotice();
       return;
     }
 
@@ -163,7 +164,7 @@ export class PageTranslator {
           placeholder.className = 'subtrans-bilingual-block subtrans-injected';
           placeholder.dataset.loading = 'true';
           placeholder.textContent = '···';
-          blk.element.appendChild(placeholder);
+          this.mountInjectedBlock(blk.element, placeholder);
           rec.injectedEl = placeholder;
         }
       }
@@ -227,6 +228,23 @@ export class PageTranslator {
     }
   }
 
+  private mountInjectedBlock(target: HTMLElement, block: HTMLElement): void {
+    // For inline links/spans (common in SPA commit lists), place translation cleanly after the element
+    if (target.tagName === 'A' || target.tagName === 'SPAN') {
+      target.insertAdjacentElement('afterend', block);
+    } else {
+      target.appendChild(block);
+    }
+  }
+
+  private showEmptyNotice(): void {
+    const notice = document.createElement('div');
+    notice.className = 'st-page-pill';
+    notice.innerHTML = `<span class="st-trigger-dot"></span><span>SubTrans · No foreign text found on this page</span>`;
+    this.shadowRoot.appendChild(notice);
+    window.setTimeout(() => notice.remove(), 3000);
+  }
+
   private applyRecordDisplay(rec: TranslatedRecord): void {
     if (!rec.translatedText) return;
 
@@ -234,7 +252,7 @@ export class PageTranslator {
       if (!rec.injectedEl) {
         const el = document.createElement('span');
         el.className = 'subtrans-bilingual-block subtrans-injected';
-        rec.block.element.appendChild(el);
+        this.mountInjectedBlock(rec.block.element, el);
         rec.injectedEl = el;
       }
       delete rec.injectedEl.dataset.loading;

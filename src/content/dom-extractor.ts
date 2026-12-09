@@ -27,8 +27,32 @@ const SKIP_TAGS = new Set([
   'MATH',
 ]);
 
-const CANDIDATE_SELECTOR =
+const SEMANTIC_SELECTOR =
   'p, h1, h2, h3, h4, h5, h6, li, blockquote, figcaption, td, th, dt, dd';
+
+const SPA_LEAF_SELECTOR = 'div, span, a, article';
+
+const BLOCK_CHILD_TAGS = new Set([
+  'P',
+  'H1',
+  'H2',
+  'H3',
+  'H4',
+  'H5',
+  'H6',
+  'LI',
+  'UL',
+  'OL',
+  'BLOCKQUOTE',
+  'TABLE',
+  'TR',
+  'TD',
+  'TH',
+  'DIV',
+  'SECTION',
+  'ARTICLE',
+  'MAIN',
+]);
 
 export interface TranslatableBlock {
   id: string;
@@ -125,8 +149,23 @@ export function isAlreadyInTargetLanguage(text: string, targetLanguage: string):
   return false;
 }
 
+function hasDirectMeaningfulText(el: HTMLElement): boolean {
+  let directText = '';
+  for (const node of Array.from(el.childNodes)) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      directText += node.textContent ?? '';
+    }
+  }
+  const cleaned = directText.trim().replace(/\s+/g, ' ');
+  if (cleaned.length < 6) return false;
+  // For generic div/span/a in SPA apps, require either multi-word phrase or >= 12 chars
+  const wordCount = cleaned.split(/\s+/).filter(Boolean).length;
+  return wordCount >= 2 || cleaned.length >= 12;
+}
+
 /**
  * Extracts clean, non-overlapping readable text blocks from a DOM root.
+ * Supports both semantic article tags (<p>, <h1>, <li>, <td>) and modern SPA leaf <div>/<span>/<a> nodes.
  */
 export function extractTranslatableBlocks(
   root: ParentNode = document.body,
@@ -134,33 +173,58 @@ export function extractTranslatableBlocks(
 ): TranslatableBlock[] {
   if (!root) return [];
 
-  const candidates = Array.from(root.querySelectorAll<HTMLElement>(CANDIDATE_SELECTOR));
   const selectedSet = new Set<HTMLElement>();
   const blocks: TranslatableBlock[] = [];
   let counter = 0;
 
-  for (const el of candidates) {
+  const hasSelectedAncestor = (el: HTMLElement): boolean => {
+    let parent = el.parentElement;
+    while (parent) {
+      if (selectedSet.has(parent)) return true;
+      parent = parent.parentElement;
+    }
+    return false;
+  };
+
+  // Pass 1: Semantic readable blocks
+  const semanticCandidates = Array.from(root.querySelectorAll<HTMLElement>(SEMANTIC_SELECTOR));
+  for (const el of semanticCandidates) {
     if (el.dataset.subtransProcessed === 'true') continue;
     if (hasSkippedAncestor(el)) continue;
     if (!isElementVisible(el)) continue;
 
-    // Skip container elements (like <li> or <blockquote>) that contain nested candidate blocks
-    const hasNestedBlock = Array.from(el.querySelectorAll(CANDIDATE_SELECTOR)).some(
+    // Skip container elements (like <li> or <blockquote>) that contain nested semantic blocks
+    const hasNestedBlock = Array.from(el.querySelectorAll(SEMANTIC_SELECTOR)).some(
       (child) => child !== el && isTranslatableText(child.textContent ?? ''),
     );
     if (hasNestedBlock) continue;
+    if (hasSelectedAncestor(el)) continue;
 
-    // Ensure no ancestor was already selected
-    let parent = el.parentElement;
-    let ancestorSelected = false;
-    while (parent) {
-      if (selectedSet.has(parent)) {
-        ancestorSelected = true;
-        break;
-      }
-      parent = parent.parentElement;
-    }
-    if (ancestorSelected) continue;
+    const text = (el.innerText || el.textContent || '').trim().replace(/\s+/g, ' ');
+    if (!isTranslatableText(text)) continue;
+    if (targetLanguage && isAlreadyInTargetLanguage(text, targetLanguage)) continue;
+
+    selectedSet.add(el);
+    blocks.push({
+      id: `blk-${counter++}`,
+      element: el,
+      text,
+    });
+  }
+
+  // Pass 2: Modern SPA leaf text containers (div, span, a) not covered by Pass 1
+  const spaCandidates = Array.from(root.querySelectorAll<HTMLElement>(SPA_LEAF_SELECTOR));
+  for (const el of spaCandidates) {
+    if (selectedSet.has(el) || el.dataset.subtransProcessed === 'true') continue;
+    if (hasSkippedAncestor(el)) continue;
+    if (!isElementVisible(el)) continue;
+    if (hasSelectedAncestor(el)) continue;
+
+    // Skip containers that hold block-level children
+    const hasBlockChild = Array.from(el.children).some((c) => BLOCK_CHILD_TAGS.has(c.tagName));
+    if (hasBlockChild) continue;
+
+    if (!hasDirectMeaningfulText(el)) continue;
 
     const text = (el.innerText || el.textContent || '').trim().replace(/\s+/g, ' ');
     if (!isTranslatableText(text)) continue;

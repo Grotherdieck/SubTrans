@@ -55,6 +55,25 @@ describe('dom-extractor', () => {
     ]);
   });
 
+  it('extracts readable SPA leaf div/a/span text blocks (e.g. GitLab/Codebase commit lists)', () => {
+    document.body.innerHTML = `
+      <main>
+        <div class="commit-row">
+          <a href="/commit/1">Route Feishu operations by app permissions and verify logs</a>
+          <span class="badge">master</span>
+          <span>2 hours ago</span>
+        </div>
+        <div class="repo-desc">Automated DevOps agent for desktop build verification.</div>
+        <div class="zh-label">合并请求与代码评审</div>
+      </main>
+    `;
+    const blocks = extractTranslatableBlocks(document.body, 'zh-CN');
+    expect(blocks.map((b) => b.text)).toEqual([
+      'Route Feishu operations by app permissions and verify logs',
+      'Automated DevOps agent for desktop build verification.',
+    ]);
+  });
+
   it('chunks blocks respecting maxItems and maxChars', () => {
     const items = [
       { text: 'a'.repeat(500) },
