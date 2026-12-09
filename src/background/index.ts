@@ -91,6 +91,15 @@ chrome.runtime.onConnect.addListener((port) => {
   });
 
   port.onMessage.addListener((msg: { type: string; payload?: TranslationRequest; requestId?: string }) => {
+    if (msg.type === 'KEEPALIVE') {
+      try {
+        port.postMessage({ type: 'KEEPALIVE_ACK' });
+      } catch {
+        // ignore
+      }
+      return;
+    }
+
     if (msg.type === 'CANCEL_TRANSLATE' && msg.requestId) {
       controllers.get(msg.requestId)?.abort();
       controllers.delete(msg.requestId);
@@ -114,6 +123,19 @@ chrome.runtime.onConnect.addListener((port) => {
           },
           controller.signal,
         )
+        .catch((err: unknown) => {
+          try {
+            port.postMessage({
+              type: 'error',
+              requestId: req.requestId,
+              provider: req.provider ?? 'chatgpt',
+              code: 'UNKNOWN',
+              message: err instanceof Error ? err.message : String(err),
+            });
+          } catch {
+            // port already closed
+          }
+        })
         .finally(() => {
           controllers.delete(req.requestId);
         });

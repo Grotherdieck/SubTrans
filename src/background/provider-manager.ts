@@ -121,6 +121,10 @@ export class ProviderManager {
       try {
         const tab = await chrome.tabs.get(existingManaged);
         if (tab?.id && tab.url?.startsWith(meta.loginUrl.slice(0, 18))) {
+          if (tab.discarded) {
+            await chrome.tabs.reload(tab.id);
+            await this.waitForTabComplete(tab.id, 20000);
+          }
           await this.waitForBridgeReady(tab.id, provider);
           return tab.id;
         }
@@ -134,6 +138,10 @@ export class ProviderManager {
     const reusable = matchingTabs.find((t) => t.id !== undefined);
     if (reusable?.id !== undefined) {
       this.managedTabIds.set(provider, reusable.id);
+      if (reusable.discarded) {
+        await chrome.tabs.reload(reusable.id);
+        await this.waitForTabComplete(reusable.id, 20000);
+      }
       await this.waitForBridgeReady(reusable.id, provider);
       return reusable.id;
     }
@@ -183,17 +191,16 @@ export class ProviderManager {
   }
 
   private async waitForBridgeReady(tabId: number, provider: WebProviderId): Promise<void> {
-    const deadline = Date.now() + 12000;
-    let injected = false;
+    const deadline = Date.now() + 15000;
+    let injectAttempts = 0;
 
     while (Date.now() < deadline) {
       try {
         const res = await chrome.tabs.sendMessage(tabId, { type: 'BRIDGE_PING' });
         if (res?.ok) return;
       } catch {
-        // Content script might not be injected yet (e.g. tab existed before extension reload)
-        if (!injected) {
-          injected = true;
+        if (injectAttempts < 3) {
+          injectAttempts += 1;
           try {
             await chrome.scripting.executeScript({
               target: { tabId },
@@ -204,8 +211,10 @@ export class ProviderManager {
           }
         }
       }
-      await new Promise((r) => setTimeout(r, 300));
+      await new Promise((r) => setTimeout(r, 350));
     }
+
+    throw new Error(`NETWORK: ${WEB_PROVIDERS[provider].name} background tab did not become ready. Please try again.`);
   }
 
   async openLoginTab(provider: WebProviderId): Promise<void> {
