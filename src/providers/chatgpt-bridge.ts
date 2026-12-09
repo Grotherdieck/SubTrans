@@ -36,8 +36,14 @@ async function checkChatGPTAuth(): Promise<BridgeAuthResult> {
 }
 
 function getAssistantMessages(): HTMLElement[] {
-  return Array.from(
+  const byRole = Array.from(
     document.querySelectorAll<HTMLElement>('[data-message-author-role="assistant"]'),
+  );
+  if (byRole.length > 0) return byRole;
+
+  // Fallback for newer ChatGPT DOM structures
+  return Array.from(
+    document.querySelectorAll<HTMLElement>('article[data-testid^="conversation-turn-"] .markdown'),
   );
 }
 
@@ -47,12 +53,19 @@ function extractMessageText(el: HTMLElement): string {
   return (target.innerText || target.textContent || '').trim();
 }
 
+function isVisibleButton(el: Element | null): boolean {
+  if (!(el instanceof HTMLElement)) return false;
+  const style = window.getComputedStyle(el);
+  if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
+    return false;
+  }
+  const rect = el.getBoundingClientRect();
+  return rect.width > 0 && rect.height > 0;
+}
+
 function isGenerating(): boolean {
-  return Boolean(
-    document.querySelector(
-      'button[data-testid="stop-button"], button[aria-label*="Stop" i], button[aria-label*="停止"]',
-    ),
-  );
+  const stopBtn = document.querySelector('button[data-testid="stop-button"]');
+  return isVisibleButton(stopBtn);
 }
 
 async function translateWithChatGPT(
@@ -129,7 +142,11 @@ async function translateWithChatGPT(
       }
 
       const generating = isGenerating();
-      if (!generating && lastText && stableSince > 0 && Date.now() - stableSince >= 850) {
+      const stableMs = stableSince > 0 ? Date.now() - stableSince : 0;
+      const doneNormally = !generating && Boolean(lastText) && stableMs >= 800;
+      const doneByStability = Boolean(lastText) && stableMs >= 2600;
+
+      if (doneNormally || doneByStability) {
         if (looksLikeRateLimit(lastText)) {
           throw new Error(`RATE_LIMITED: ${lastText}`);
         }

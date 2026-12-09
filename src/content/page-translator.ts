@@ -140,7 +140,7 @@ export class PageTranslator {
     settings: SubTransSettings,
     runToken: number,
   ): Promise<void> {
-    const batches = chunkBlocks(blocks, 7, 1300);
+    const batches = chunkBlocks(blocks, 10, 1800);
 
     for (const batch of batches) {
       if (!this.active || runToken !== this.runToken) return;

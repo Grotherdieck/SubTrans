@@ -75,9 +75,30 @@ function hasSkippedAncestor(el: Element): boolean {
 
 function isElementVisible(el: HTMLElement): boolean {
   if (el.hidden) return false;
+  if (
+    el.classList.contains('sr-only') ||
+    el.classList.contains('visually-hidden') ||
+    el.getAttribute('aria-hidden') === 'true'
+  ) {
+    return false;
+  }
   if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
     const style = window.getComputedStyle(el);
     if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
+      return false;
+    }
+    if (style.clip === 'rect(0px, 0px, 0px, 0px)' || style.clipPath === 'inset(50%)') {
+      return false;
+    }
+  }
+  if (typeof el.getBoundingClientRect === 'function') {
+    const rect = el.getBoundingClientRect();
+    // Skip 1px screen-reader elements in real browsers (happy-dom returns 0x0 for all elements)
+    const hasLayoutEngine =
+      typeof document !== 'undefined' &&
+      document.body &&
+      document.body.getBoundingClientRect().width > 0;
+    if (hasLayoutEngine && (rect.width <= 2 || rect.height <= 2)) {
       return false;
     }
   }
