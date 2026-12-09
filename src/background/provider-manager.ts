@@ -222,12 +222,79 @@ export class ProviderManager {
     }
   }
 
+  /**
+   * Lightweight cookie-based session probe without opening background tabs.
+   */
+  private async probeSessionLight(provider: WebProviderId): Promise<BridgeAuthResult | null> {
+    try {
+      if (provider === 'chatgpt') {
+        const res = await fetch('https://chatgpt.com/api/auth/session', {
+          credentials: 'include',
+          cache: 'no-store',
+        });
+        if (!res.ok) return { loggedIn: false, reason: `HTTP ${res.status}` };
+        const data = (await res.json()) as {
+          user?: { email?: string; name?: string };
+          accessToken?: string;
+        };
+        if (data?.user && data?.accessToken) {
+          return {
+            loggedIn: true,
+            accountLabel: data.user.email || data.user.name || 'ChatGPT',
+          };
+        }
+        return { loggedIn: false, reason: 'Not signed in' };
+      }
+
+      if (provider === 'claude') {
+        const res = await fetch('https://claude.ai/api/organizations', {
+          credentials: 'include',
+          cache: 'no-store',
+        });
+        if (res.status === 401 || res.status === 403) {
+          return { loggedIn: false, reason: 'Not signed in' };
+        }
+        if (res.ok) {
+          const orgs = (await res.json()) as { uuid?: string; name?: string }[];
+          if (Array.isArray(orgs) && orgs.length > 0 && orgs[0]?.uuid) {
+            return { loggedIn: true, accountLabel: orgs[0].name || 'Claude' };
+          }
+          return { loggedIn: false, reason: 'No organization' };
+        }
+        return null;
+      }
+
+      if (provider === 'gemini') {
+        const res = await fetch('https://gemini.google.com/app', {
+          credentials: 'include',
+          redirect: 'follow',
+          cache: 'no-store',
+        });
+        if (res.url.includes('accounts.google.com')) {
+          return { loggedIn: false, reason: 'Google sign-in required' };
+        }
+        if (res.ok) {
+          const html = await res.text();
+          // Signed-in Gemini pages include SNlM0e session token
+          if (html.includes('SNlM0e')) {
+            return { loggedIn: true, accountLabel: 'Gemini' };
+          }
+          return { loggedIn: false, reason: 'Not signed in' };
+        }
+        return null;
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
   async checkProviderStatus(
     provider: WebProviderId,
     forceRefresh = false,
   ): Promise<ProviderStatus> {
     const cached = this.statuses.get(provider);
-    if (!forceRefresh && cached && cached.state !== 'unknown' && Date.now() - cached.lastCheckedAt < 30_000) {
+    if (!forceRefresh && cached && cached.state !== 'unknown' && Date.now() - cached.lastCheckedAt < 15_000) {
       return cached;
     }
 
@@ -235,16 +302,30 @@ export class ProviderManager {
     const matching = await chrome.tabs.query({ url: meta.originPattern });
     const tabId = matching[0]?.id ?? this.managedTabIds.get(provider);
 
-    // If no tab is open yet and not forced, check if we can inspect cookies/existing tab lightly
-    if (tabId === undefined && !forceRefresh) {
-      const next: ProviderStatus = {
-        id: provider,
-        state: cached?.state ?? 'unknown',
-        accountLabel: cached?.accountLabel,
-        lastCheckedAt: Date.now(),
-      };
-      this.statuses.set(provider, next);
-      return next;
+    // If no tab is open yet, run a lightweight session probe (never opens tabs unexpectedly)
+    if (tabId === undefined) {
+      const probed = await this.probeSessionLight(provider);
+      if (probed) {
+        const next: ProviderStatus = {
+          id: provider,
+          state: probed.loggedIn ? 'connected' : 'login_required',
+          accountLabel: probed.accountLabel,
+          errorMessage: probed.loggedIn ? undefined : probed.reason,
+          lastCheckedAt: Date.now(),
+        };
+        this.statuses.set(provider, next);
+        return next;
+      }
+      if (!forceRefresh) {
+        const next: ProviderStatus = {
+          id: provider,
+          state: cached?.state ?? 'login_required',
+          accountLabel: cached?.accountLabel,
+          lastCheckedAt: Date.now(),
+        };
+        this.statuses.set(provider, next);
+        return next;
+      }
     }
 
     try {
@@ -263,6 +344,18 @@ export class ProviderManager {
       this.statuses.set(provider, status);
       return status;
     } catch (err) {
+      const probed = await this.probeSessionLight(provider);
+      if (probed) {
+        const status: ProviderStatus = {
+          id: provider,
+          state: probed.loggedIn ? 'connected' : 'login_required',
+          accountLabel: probed.accountLabel,
+          errorMessage: probed.loggedIn ? undefined : probed.reason,
+          lastCheckedAt: Date.now(),
+        };
+        this.statuses.set(provider, status);
+        return status;
+      }
       const status: ProviderStatus = {
         id: provider,
         state: 'login_required',

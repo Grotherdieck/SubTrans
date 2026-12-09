@@ -82,7 +82,7 @@ export function AccountBar({
                 <span className="st-status-dot" data-state={state} />
               </div>
 
-              <div className="st-between" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+              <div className="st-between" style={{ fontSize: 11, color: 'var(--text-muted)', gap: 4 }}>
                 <span
                   style={{
                     overflow: 'hidden',
@@ -92,20 +92,22 @@ export function AccountBar({
                 >
                   {statusLabel(state)}
                 </span>
-                {state === 'login_required' && (
+                {state !== 'connected' && (
                   <button
                     className="st-btn-ghost"
                     style={{
-                      padding: 0,
+                      padding: '1px 5px',
+                      borderRadius: 5,
                       color: 'var(--accent)',
-                      fontSize: 11,
+                      background: 'var(--accent-soft)',
+                      fontSize: 10.5,
                       fontWeight: 600,
                       display: 'inline-flex',
                       alignItems: 'center',
-                      gap: 2,
+                      gap: 3,
                       border: 'none',
-                      background: 'transparent',
                       cursor: 'pointer',
+                      flexShrink: 0,
                     }}
                     onClick={(e) => {
                       e.stopPropagation();
@@ -113,7 +115,8 @@ export function AccountBar({
                     }}
                     title={t.signIn}
                   >
-                    <ExternalLink size={10} />
+                    <span>{t.signIn}</span>
+                    <ExternalLink size={9} />
                   </button>
                 )}
               </div>
