@@ -26,7 +26,7 @@ describe('prompt helpers', () => {
     });
     expect(prompt).toContain('Simplified Chinese');
     expect(prompt).toContain('scholarly');
-    expect(prompt).toContain('<source>\nHello world\n</source>');
+    expect(prompt).toContain('---\nHello world');
     expect(prompt).toContain('Research paper abstract');
   });
 

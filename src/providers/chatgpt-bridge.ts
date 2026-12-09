@@ -5,6 +5,7 @@ import {
   sleep,
   waitForElement,
 } from './base-bridge';
+import { cleanChatGPTText, extractReplyAfterPromptFromText } from './chatgpt-parser';
 import type { BridgeAuthResult } from '../shared/types';
 
 async function checkChatGPTAuth(): Promise<BridgeAuthResult> {
@@ -40,8 +41,6 @@ function getAssistantMessages(): HTMLElement[] {
     '[data-message-author-role="assistant"]',
     '[data-turn="assistant"]',
     '[data-testid^="conversation-turn-"] .markdown',
-    'main .markdown',
-    'main .prose',
   ];
   for (const sel of selectors) {
     const found = Array.from(document.querySelectorAll<HTMLElement>(sel));
@@ -51,45 +50,19 @@ function getAssistantMessages(): HTMLElement[] {
 }
 
 function extractMessageText(el: HTMLElement): string {
-  const markdown = el.querySelector<HTMLElement>('.markdown, .prose');
-  const target = markdown ?? el;
-  return (target.innerText || target.textContent || '').trim();
-}
-
-/**
- * Selector-proof fallback: extracts the assistant reply rendered in <main>
- * immediately after the tail of our submitted prompt.
- */
-function extractReplyAfterPrompt(prompt: string): string {
-  const main = document.querySelector<HTMLElement>('main') ?? document.body;
-  const full = (main.innerText || main.textContent || '').trim();
-  if (!full) return '';
-
-  const promptLines = prompt
-    .split('\n')
-    .map((l) => l.trim())
-    .filter(Boolean);
-  const anchor = promptLines[promptLines.length - 1];
-  if (!anchor) return '';
-
-  const idx = full.lastIndexOf(anchor);
-  if (idx === -1) return '';
-
-  let after = full.slice(idx + anchor.length).trim();
-  if (!after) return '';
-
-  // Strip common ChatGPT composer/footer UI lines at the bottom of <main>
-  const noisePatterns = [
-    /\n+(?:ChatGPT can make mistakes|ChatGPT 可能会犯错|Ask anything|Message ChatGPT|有问题，尽管问|Temporary Chat|临时聊天)[\s\S]*$/i,
-    /^(?:Copy|Edit|复制|编辑|Thought for[^\n]*|已思考[^\n]*)\s*\n+/i,
-  ];
-  for (const re of noisePatterns) {
-    after = after.replace(re, '').trim();
+  // Prefer the actual answer .markdown container (avoids thinking-summary header buttons)
+  const markdowns = Array.from(el.querySelectorAll<HTMLElement>('.markdown, .prose'));
+  if (markdowns.length > 0) {
+    // Pick the last non-empty markdown block (reasoning models sometimes render thinking in an earlier block)
+    for (let i = markdowns.length - 1; i >= 0; i--) {
+      const cleaned = cleanChatGPTText(markdowns[i].innerText || markdowns[i].textContent || '');
+      if (cleaned) return cleaned;
+    }
   }
-  return after;
+  return cleanChatGPTText(el.innerText || el.textContent || '');
 }
 
-function isVisibleButton(el: Element | null): boolean {
+function isVisibleElement(el: Element | null): boolean {
   if (!(el instanceof HTMLElement)) return false;
   const style = window.getComputedStyle(el);
   if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
@@ -100,8 +73,31 @@ function isVisibleButton(el: Element | null): boolean {
 }
 
 function isGenerating(): boolean {
-  const stopBtn = document.querySelector('button[data-testid="stop-button"]');
-  return isVisibleButton(stopBtn);
+  const stopSelectors = [
+    'button[data-testid="stop-button"]',
+    'button[aria-label="Stop streaming"]',
+    'button[aria-label="停止流式传输"]',
+    'button[aria-label="停止生成"]',
+  ];
+  return stopSelectors.some((sel) => isVisibleElement(document.querySelector(sel)));
+}
+
+function turnHasCompletionActions(turnEl: HTMLElement | null): boolean {
+  if (!turnEl) return false;
+  const container =
+    turnEl.closest<HTMLElement>('article, [data-testid^="conversation-turn-"]') ??
+    turnEl.parentElement ??
+    turnEl;
+  const copyBtn = container.querySelector(
+    'button[data-testid="copy-turn-action-button"], button[aria-label="Copy"], button[aria-label="复制"]',
+  );
+  return isVisibleElement(copyBtn);
+}
+
+function extractReplyAfterPrompt(prompt: string): string {
+  const main = document.querySelector<HTMLElement>('main') ?? document.body;
+  const full = main.innerText || main.textContent || '';
+  return extractReplyAfterPromptFromText(full, prompt);
 }
 
 async function translateWithChatGPT(
@@ -156,8 +152,8 @@ async function translateWithChatGPT(
     );
   }
 
-  // Wait for the new assistant turn to appear and finish streaming
-  const deadline = Date.now() + 90_000;
+  // Wait for the new assistant turn to finish thinking and complete its answer
+  const deadline = Date.now() + 120_000;
   let lastText = '';
   let stableSince = 0;
 
@@ -167,11 +163,15 @@ async function translateWithChatGPT(
     }
 
     const messages = getAssistantMessages();
+    let latestNode: HTMLElement | null = null;
     let currentText = '';
+
     if (messages.length > prevCount) {
-      currentText = extractMessageText(messages[messages.length - 1]);
+      latestNode = messages[messages.length - 1];
+      currentText = extractMessageText(latestNode);
     }
-    // Selector-proof fallback if ChatGPT changed its turn/markdown DOM attributes
+
+    // Only use <main> prompt-anchor fallback if structured assistant node didn't yield real text yet
     if (!currentText) {
       currentText = extractReplyAfterPrompt(prompt);
     }
@@ -184,18 +184,23 @@ async function translateWithChatGPT(
       }
 
       const generating = isGenerating();
+      const hasActions = turnHasCompletionActions(latestNode);
       const stableMs = stableSince > 0 ? Date.now() - stableSince : 0;
-      const doneNormally = !generating && stableMs >= 800;
-      const doneByStability = stableMs >= 2400;
 
-      if (doneNormally || doneByStability) {
+      // Fast completion when copy action bar appears or stop button disappears
+      const doneByActions = hasActions && !generating && stableMs >= 450;
+      const doneNormally = !generating && stableMs >= 1100;
+      // Safety net if stop-button selector ever changes after answer has clearly finished
+      const doneByLongStability = stableMs >= 4500;
+
+      if (doneByActions || doneNormally || doneByLongStability) {
         if (looksLikeRateLimit(lastText)) {
           throw new Error(`RATE_LIMITED: ${lastText}`);
         }
         return lastText;
       }
     } else {
-      // Check if an error / rate-limit toast appeared
+      // Still thinking ("正在思考" / "Thinking") or waiting for first token — keep waiting!
       const alertEl = document.querySelector<HTMLElement>('[role="alert"]');
       if (alertEl && looksLikeRateLimit(alertEl.innerText)) {
         throw new Error(`RATE_LIMITED: ${alertEl.innerText.trim()}`);

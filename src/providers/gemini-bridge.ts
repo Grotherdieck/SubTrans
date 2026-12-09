@@ -5,6 +5,7 @@ import {
   sleep,
   waitForElement,
 } from './base-bridge';
+import { cleanChatGPTText } from './chatgpt-parser';
 import type { BridgeAuthResult } from '../shared/types';
 
 async function checkGeminiAuth(): Promise<BridgeAuthResult> {
@@ -60,11 +61,16 @@ function getGeminiResponses(): HTMLElement[] {
 }
 
 function isGeminiStreaming(): boolean {
-  return Boolean(
-    document.querySelector(
-      'button[aria-label*="Stop" i], button[aria-label*="停止"], .stop-icon, mat-icon[fonticon="stop"]',
-    ),
+  const el = document.querySelector<HTMLElement>(
+    'button[aria-label*="Stop" i], button[aria-label*="停止"], .stop-icon, mat-icon[fonticon="stop"]',
   );
+  if (!el) return false;
+  const style = window.getComputedStyle(el);
+  if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
+    return false;
+  }
+  const rect = el.getBoundingClientRect();
+  return rect.width > 0 && rect.height > 0;
 }
 
 async function translateWithGemini(
@@ -131,14 +137,16 @@ async function translateWithGemini(
     const responses = getGeminiResponses();
     if (responses.length > prevCount) {
       const latest = responses[responses.length - 1];
-      const text = latest.innerText.trim();
+      const text = cleanChatGPTText(latest.innerText || latest.textContent || '');
       if (text && text !== lastText) {
         lastText = text;
         stableSince = Date.now();
         onChunk(text);
       }
 
-      if (!isGeminiStreaming() && lastText && stableSince > 0 && Date.now() - stableSince >= 950) {
+      const streaming = isGeminiStreaming();
+      const stableMs = stableSince > 0 ? Date.now() - stableSince : 0;
+      if (lastText && ((!streaming && stableMs >= 950) || stableMs >= 4500)) {
         if (looksLikeRateLimit(lastText)) {
           throw new Error(`RATE_LIMITED: ${lastText}`);
         }

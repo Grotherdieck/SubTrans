@@ -50,7 +50,7 @@ export function buildSingleTranslationPrompt(params: {
   const styleRule = STYLE_INSTRUCTIONS[params.style];
 
   const lines = [
-    `You are a professional translator. Translate the text inside <source> tags into ${lang.promptName}.`,
+    `You are a professional translator. Translate the text below into ${lang.promptName}.`,
     `Style: ${styleRule}`,
     `Rules:`,
     `- Output ONLY the translated text. No greetings, explanations, quotes, or markdown fences.`,
@@ -61,7 +61,7 @@ export function buildSingleTranslationPrompt(params: {
     lines.push(`Page context (for disambiguation only, do not translate): ${params.context.trim().slice(0, 200)}`);
   }
 
-  lines.push(`<source>\n${params.text.trim()}\n</source>`);
+  lines.push(`---`, params.text.trim());
   return lines.join('\n');
 }
 
