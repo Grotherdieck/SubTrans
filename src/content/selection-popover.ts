@@ -66,8 +66,18 @@ export class SelectionPopover {
 
       const range = sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
       const rect = range?.getBoundingClientRect();
-      const x = rect ? Math.min(window.innerWidth - 110, Math.max(12, rect.right + 6)) : e.clientX;
-      const y = rect ? Math.min(window.innerHeight - 44, Math.max(12, rect.bottom + 8)) : e.clientY + 12;
+      const hasValidRect = Boolean(
+        rect &&
+          (rect.width > 0 || rect.height > 0) &&
+          rect.right > 0 &&
+          rect.bottom > 0 &&
+          rect.left < window.innerWidth &&
+          rect.top < window.innerHeight,
+      );
+      const rawX = hasValidRect && rect ? rect.right + 6 : e.clientX + 8;
+      const rawY = hasValidRect && rect ? rect.bottom + 8 : e.clientY + 12;
+      const x = Math.min(window.innerWidth - 110, Math.max(12, rawX));
+      const y = Math.min(window.innerHeight - 44, Math.max(12, rawY));
 
       this.selectedText = text;
       this.lastPosition = { x, y };
@@ -134,8 +144,16 @@ export class SelectionPopover {
     if (!text) return;
     const sel = window.getSelection();
     const rect = sel && sel.rangeCount > 0 ? sel.getRangeAt(0).getBoundingClientRect() : null;
-    const x = rect ? rect.left : this.lastPosition.x;
-    const y = rect ? rect.bottom + 10 : this.lastPosition.y;
+    const hasValidRect = Boolean(
+      rect &&
+        (rect.width > 0 || rect.height > 0) &&
+        rect.right > 0 &&
+        rect.bottom > 0 &&
+        rect.left < window.innerWidth &&
+        rect.top < window.innerHeight,
+    );
+    const x = hasValidRect && rect ? rect.left : this.lastPosition.x;
+    const y = hasValidRect && rect ? rect.bottom + 10 : this.lastPosition.y;
     this.hideTrigger();
     await this.openAndTranslate(text, x, y);
   }
