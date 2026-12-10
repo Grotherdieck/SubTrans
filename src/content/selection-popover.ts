@@ -38,6 +38,58 @@ export class SelectionPopover {
     }
   }
 
+  private getSelectedText(): string {
+    const selText = window.getSelection()?.toString().trim() ?? '';
+    if (selText) return selText;
+
+    const active = document.activeElement;
+    if (
+      active instanceof HTMLTextAreaElement ||
+      (active instanceof HTMLInputElement &&
+        ['text', 'search', 'url', 'email', 'tel'].includes(active.type))
+    ) {
+      const start = active.selectionStart ?? 0;
+      const end = active.selectionEnd ?? 0;
+      if (end > start) {
+        return active.value.slice(start, end).trim();
+      }
+    }
+    return '';
+  }
+
+  private computeAnchorPosition(e?: MouseEvent): { x: number; y: number } {
+    const sel = window.getSelection();
+    const range = sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
+    const rect = range?.getBoundingClientRect();
+
+    let hasValidRect = Boolean(
+      rect &&
+        rect.width >= 2 &&
+        rect.height >= 4 &&
+        rect.right > 0 &&
+        rect.bottom > 0 &&
+        rect.left < window.innerWidth &&
+        rect.top < window.innerHeight,
+    );
+
+    // Monaco / virtualized editors often keep a hidden proxy textarea far from the mouse.
+    // If the DOM range rect is far from the user's mouseup point, trust the mouse coordinates!
+    if (hasValidRect && rect && e) {
+      const dx = Math.max(rect.left - e.clientX, 0, e.clientX - rect.right);
+      const dy = Math.max(rect.top - e.clientY, 0, e.clientY - rect.bottom);
+      if (Math.hypot(dx, dy) > 160) {
+        hasValidRect = false;
+      }
+    }
+
+    const rawX = hasValidRect && rect ? rect.right + 6 : e ? e.clientX + 8 : this.lastPosition.x;
+    const rawY = hasValidRect && rect ? rect.bottom + 8 : e ? e.clientY + 12 : this.lastPosition.y;
+    return {
+      x: Math.min(window.innerWidth - 110, Math.max(12, rawX)),
+      y: Math.min(window.innerHeight - 44, Math.max(12, rawY)),
+    };
+  }
+
   private readonly onMouseUp = (e: MouseEvent) => {
     if (this.disposed) return;
     if (!isExtensionContextValid()) {
@@ -49,13 +101,15 @@ export class SelectionPopover {
       return;
     }
 
+    const clientX = e.clientX;
+    const clientY = e.clientY;
+
     window.setTimeout(async () => {
       if (this.disposed || !isExtensionContextValid()) {
         this.dispose();
         return;
       }
-      const sel = window.getSelection();
-      const text = sel?.toString().trim() ?? '';
+      const text = this.getSelectedText();
       if (!text || text.length < 2) {
         this.hideTrigger();
         return;
@@ -64,25 +118,11 @@ export class SelectionPopover {
       const settings = await this.loadSettings();
       if (!settings || !settings.enableSelectionTrigger) return;
 
-      const range = sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
-      const rect = range?.getBoundingClientRect();
-      const hasValidRect = Boolean(
-        rect &&
-          (rect.width > 0 || rect.height > 0) &&
-          rect.right > 0 &&
-          rect.bottom > 0 &&
-          rect.left < window.innerWidth &&
-          rect.top < window.innerHeight,
-      );
-      const rawX = hasValidRect && rect ? rect.right + 6 : e.clientX + 8;
-      const rawY = hasValidRect && rect ? rect.bottom + 8 : e.clientY + 12;
-      const x = Math.min(window.innerWidth - 110, Math.max(12, rawX));
-      const y = Math.min(window.innerHeight - 44, Math.max(12, rawY));
-
+      const { x, y } = this.computeAnchorPosition({ clientX, clientY } as MouseEvent);
       this.selectedText = text;
       this.lastPosition = { x, y };
       this.showTrigger(x, y);
-    }, 20);
+    }, 30);
   };
 
   private readonly onMouseDown = (e: MouseEvent) => {
@@ -103,9 +143,9 @@ export class SelectionPopover {
   };
 
   private bindEvents(): void {
-    document.addEventListener('mouseup', this.onMouseUp);
-    document.addEventListener('mousedown', this.onMouseDown);
-    document.addEventListener('keydown', this.onKeyDown);
+    document.addEventListener('mouseup', this.onMouseUp, true);
+    document.addEventListener('mousedown', this.onMouseDown, true);
+    document.addEventListener('keydown', this.onKeyDown, true);
   }
 
   dispose(): void {
@@ -113,9 +153,9 @@ export class SelectionPopover {
     this.disposed = true;
     this.hideTrigger();
     this.closeCard();
-    document.removeEventListener('mouseup', this.onMouseUp);
-    document.removeEventListener('mousedown', this.onMouseDown);
-    document.removeEventListener('keydown', this.onKeyDown);
+    document.removeEventListener('mouseup', this.onMouseUp, true);
+    document.removeEventListener('mousedown', this.onMouseDown, true);
+    document.removeEventListener('keydown', this.onKeyDown, true);
   }
 
   private showTrigger(x: number, y: number): void {
@@ -140,20 +180,9 @@ export class SelectionPopover {
   }
 
   async translateCurrentSelection(explicitText?: string): Promise<void> {
-    const text = (explicitText || window.getSelection()?.toString() || '').trim();
+    const text = (explicitText || this.getSelectedText()).trim();
     if (!text) return;
-    const sel = window.getSelection();
-    const rect = sel && sel.rangeCount > 0 ? sel.getRangeAt(0).getBoundingClientRect() : null;
-    const hasValidRect = Boolean(
-      rect &&
-        (rect.width > 0 || rect.height > 0) &&
-        rect.right > 0 &&
-        rect.bottom > 0 &&
-        rect.left < window.innerWidth &&
-        rect.top < window.innerHeight,
-    );
-    const x = hasValidRect && rect ? rect.left : this.lastPosition.x;
-    const y = hasValidRect && rect ? rect.bottom + 10 : this.lastPosition.y;
+    const { x, y } = this.computeAnchorPosition();
     this.hideTrigger();
     await this.openAndTranslate(text, x, y);
   }
